@@ -13,16 +13,20 @@ What moved to Rust, and why:
 
 ## Measured footprint
 
-Measured on the development host (CPython 3.14, extension built in place), 200,000 calls each:
+Measured on the development host (CPython 3.14, release extension built in place). The workload creates a signal with 50 nested metadata entries and 20 container labels, validates it, and serialises it with `to_dict`, 20,000 times. The Python column disables the extension in the same process, so interpreter and data are identical; only the hot path differs.
 
-| Operation | Time |
-|---|---|
-| Rust `validate` | 0.022 s |
-| Rust `to_dict` | 0.332 s |
+| Path | Time for 20,000 signals | Peak RSS |
+|---|---|---|
+| Rust (`interferon._core`) | 0.163 s | 25.3 MB |
+| Python fallback | 1.410 s | 25.3 MB |
 
-Peak RSS of the benchmarking process with the extension loaded: about 25 MB, most of which is the CPython interpreter itself. The extension adds no background threads, no caches, and no per-call retained state.
+Component timings (Rust, 200,000 calls each): `validate` 0.022 s, `to_dict` 0.332 s.
 
-These numbers are a floor check, not a benchmark suite result. Signal rates in practice are bounded by Docker event cadence and the watcher's debounce and refractory windows, so validation and serialisation are not the bottleneck. The win that matters operationally is the removed deep copy: peak allocation per signal no longer grows with nested metadata size.
+The Rust path is about 8.6 times faster on this workload. Peak RSS is unchanged because it is dominated by the CPython interpreter, not by per-signal allocation. The memory win is in allocation behaviour, not in resident size: the Python path deep-copies nested metadata on every `to_dict` call, so transient allocation per signal grows with metadata size; the Rust path shallow-copies, so it does not. The extension adds no background threads, no caches, and no per-call retained state. Its on-disk size is about 440 KB (release build).
+
+Error messages are identical between paths, including quoting. This is tested: invalid type, missing container, invalid reason, and non-positive ttl raise the same `ValueError` text with and without the extension.
+
+These numbers are a floor check, not a benchmark suite result. Signal rates in practice are bounded by Docker event cadence and the watcher's debounce and refractory windows, so validation and serialisation are not the bottleneck. The win that matters operationally is the removed deep copy.
 
 ## Limits
 
@@ -34,8 +38,11 @@ These numbers are a floor check, not a benchmark suite result. Signal rates in p
 
 ```bash
 pip install maturin
-maturin develop --manifest-path crates/interferon-core/Cargo.toml
+maturin build --release --manifest-path crates/interferon-core/Cargo.toml --interpreter python3.14
+pip install target/wheels/interferon_core-*.whl
 ```
+
+Use `--release`. A debug build is several times larger on disk and several times slower, and invalidates the numbers above.
 
 Then run the test suite. If the import fails, `schema.py` falls back to Python and the suite still passes; check the import explicitly before claiming the Rust path is active:
 
