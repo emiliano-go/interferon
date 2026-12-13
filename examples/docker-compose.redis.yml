@@ -1,0 +1,23 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+  interferon:
+    image: ghcr.io/emiliano-go/interferon:1.0.0
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - interferon-state:/data
+    environment:
+      INTERFERON_STATE_BACKEND: sqlite
+      INTERFERON_STATE_PATH: /data/interferon.db
+      INTERFERON_TRANSPORT: redis
+      INTERFERON_REDIS_URL: redis://redis:6379/0
+  api:
+    build: .
+    labels:
+      interferon.role: api
+    depends_on: [interferon]
+    # SDK: pip install interferon-sdk[redis]
+    # Receptor(transport="redis", redis_url="redis://redis:6379/0")
+volumes: {interferon-state: {}}

@@ -1,0 +1,24 @@
+services:
+  interferon:
+    image: ghcr.io/emiliano-go/interferon:1.0.0
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - interferon-state:/data
+      - interferon-sock:/sock
+    environment:
+      INTERFERON_STATE_BACKEND: sqlite
+      INTERFERON_STATE_PATH: /data/interferon.db
+      INTERFERON_TRANSPORT: socket
+      INTERFERON_SOCKET_PATH: /sock/interferon.sock
+  api:
+    build: .
+    labels:
+      interferon.role: api
+    depends_on: [interferon]
+    volumes:
+      - interferon-sock:/sock:ro
+    # Receptor(transport="socket", socket_path="/sock/interferon.sock")
+volumes:
+  interferon-state: {}
+  interferon-sock: {}
