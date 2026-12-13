@@ -20,12 +20,16 @@ class DockerListener:
             callback : Callable[[dict[str, Any]], Awaitable[None]],
             *,
             backoff_base: float = 1.0,
-            backfoff_max : float = 60.0,
+            backoff_max : float = 60.0,
+            on_reconnect: Callable[[], Awaitable[None]] | None = None,
+            on_disconnect: Callable[[], None] | None = None,
     ) -> None:
+        self.on_reconnect = on_reconnect
+        self.on_disconnect = on_disconnect
 
         self.callback = callback
         self.backoff_base = backoff_base
-        self.backoff_max = backfoff_max
+        self.backoff_max = backoff_max
         self._client : aiodocker.Docker | None = None
         self._stopped = False
 
@@ -39,6 +43,11 @@ class DockerListener:
             try:
                 self._client = aiodocker.Docker()
                 logger.info("Connected to Docker daemon")
+                if attempt:
+                    if self.on_disconnect: self.on_disconnect()
+                    if self.on_reconnect:
+                        try: await self.on_reconnect()
+                        except Exception: logger.exception("re-reconcile failed")
 
                 sub = self._client.events.subscribe(filters = {"type" : ["container"]})
                 while True:
@@ -76,3 +85,22 @@ class DockerListener:
         self._stopped = True
         if self._client:
             await self._client.close()
+
+class DockerAdapter:
+    """aiodocker-backed DockerLike for reconciliation (§5.3/§10.5)."""
+    async def list_containers(self, all: bool=True):
+        import aiodocker
+        async with aiodocker.Docker() as d:
+            cs=await d.containers.list(all=all)
+            return [await c.show() if hasattr(c,'show') else c for c in cs]
+    async def recent_events(self, since: float, until: float):
+        import aiodocker
+        async with aiodocker.Docker() as d:
+            sub=d.events.subscribe(since=int(since), until=int(until), filters={"type": ["container"]})
+            out=[]
+            while True:
+                try: ev=await asyncio.wait_for(sub.get(), timeout=10)
+                except asyncio.TimeoutError: break
+                if ev is None: break
+                out.append(ev)
+            return out
