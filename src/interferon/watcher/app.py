@@ -108,6 +108,7 @@ class WatcherApp:
         labels=p["labels"]; proj=self._project(labels); svc=labels.get("com.docker.compose.service")
         cid=p["container_id"] or p["name"]; name=p["name"]
         sig_name,reason=self.registry.classify(action,p["exit_code"],labels)
+        _label_override=labels.get(f"interferon.signals.{action}")
         existing=self.store.get(cid); prev=existing.state if existing else "UNKNOWN"
         role=labels.get("interferon.role"); prefix=ROLE_PREFIX.get(role or "", role)
         # state transitions (§4.6)
@@ -140,6 +141,7 @@ class WatcherApp:
         if _replica_agg:
             _h0=self.store.service_health(svc,proj)
             _replica_agg = _h0["total_replicas"]>1
+        if _label_override: sig_name=_label_override
         if sig_name and not _replica_agg:  # §4.7 aggregate rather than per-container for replica sets
             sig=self.registry.create_signal(signal_type=sig_name,container=name,exit_code=p["exit_code"],image=p["image"],
                 labels=labels,project_signature=proj or None,docker_event_id=p["event_id"],reason=reason)
@@ -156,6 +158,7 @@ class WatcherApp:
                     await self.emit_signal(Signal.create(type=f"{prefix}_healthy",container=name,priority="info",project_signature=proj or None,container_labels=labels))
                     await self._maybe_replica_aggregate(proj,svc,prefix,labels)
             except asyncio.CancelledError: pass
+            except Exception: logger.exception("grace timer failed")
         old=self._grace_tasks.pop(cid,None)
         if old: old.cancel()
         try: self._grace_tasks[cid]=asyncio.create_task(run())
