@@ -4,6 +4,8 @@ import asyncio, fnmatch, json
 from collections.abc import AsyncIterator
 from typing import Any
 from interferon.signals.schema import Signal
+from interferon.log import get_logger
+logger=get_logger(__name__)
 
 def matches_filters(sig: Signal, *, types: str|None=None, priority: str|None=None, project_id: str|None=None, reason: str|None=None) -> bool:
     if types and not any(fnmatch.fnmatch(sig.type, p.strip()) for p in types.split(",") if p.strip()): return False
@@ -43,7 +45,7 @@ async def connect_sse(*, host: str, port: int, path: str="/signals", params: dic
                 for ln in frame.decode(errors="replace").splitlines():
                     if ln.startswith("data:"):
                         try: yield Signal.from_dict(json.loads(ln[5:].strip()))
-                        except Exception: continue
+                        except Exception: logger.warning('discarding malformed signal frame', exc_info=True); continue
     finally:
         try: writer.close()
         except Exception: pass

@@ -2,6 +2,8 @@
 from __future__ import annotations
 import asyncio, json, os
 from interferon.signals.schema import Signal
+from interferon.log import get_logger
+logger=get_logger(__name__)
 class SocketTransport:
     def __init__(self, socket_path: str):
         self.socket_path=socket_path; self._writers:set[asyncio.StreamWriter]=set(); self._server=None
@@ -37,7 +39,7 @@ async def connect_unix(socket_path: str):
             line=await reader.readline()
             if not line: break
             try: yield Signal.from_dict(json.loads(line.decode()))
-            except Exception: continue
+            except Exception: logger.warning('discarding malformed signal frame', exc_info=True); continue
     finally:
         try: writer.close()
         except Exception: pass
