@@ -14,24 +14,24 @@ class SocketTransport:
         self._writers.add(writer)
         try:
             while await reader.readline(): pass
-        except Exception: pass
+        except Exception: logger.debug('socket client read ended with error', exc_info=True)
         finally: self._writers.discard(writer);
         try: writer.close()
-        except Exception: pass
+        except Exception: logger.debug('error closing socket client', exc_info=True)
     async def publish(self, sig: Signal):
         data=(json.dumps(sig.to_dict())+"\n").encode(); dead=set()
         for w in list(self._writers):
             try: w.write(data); await w.drain()
-            except Exception: dead.add(w)
+            except Exception: logger.debug('socket client unreachable; dropping writer', exc_info=True); dead.add(w)
         self._writers-=dead
     async def close(self):
         if self._server: self._server.close(); await self._server.wait_closed()
         for w in list(self._writers):
             try: w.close()
-            except Exception: pass
+            except Exception: logger.debug('error closing socket writer', exc_info=True)
         if os.path.exists(self.socket_path):
             try: os.unlink(self.socket_path)
-            except OSError: pass
+            except OSError: logger.debug('could not unlink socket path on close', exc_info=True)
 async def connect_unix(socket_path: str):
     reader,writer=await asyncio.open_unix_connection(socket_path)
     try:
@@ -42,4 +42,4 @@ async def connect_unix(socket_path: str):
             except Exception: logger.warning('discarding malformed signal frame', exc_info=True); continue
     finally:
         try: writer.close()
-        except Exception: pass
+        except Exception: logger.debug('error closing unix connection', exc_info=True)

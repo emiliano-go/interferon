@@ -147,7 +147,7 @@ class Receptor:
                 await asyncio.sleep(delay); delay=min(delay*2,30)
                 if self.prime_on_connect:
                     try: await self.fetch_state()
-                    except Exception: pass
+                    except Exception: logger.warning('re-prime on reconnect failed', exc_info=True)
     def stop(self): self._stopped=True
     # compatibility: run()
     async def run(self): await self.start()

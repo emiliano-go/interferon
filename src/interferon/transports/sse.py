@@ -33,7 +33,7 @@ async def connect_sse(*, host: str, port: int, path: str="/signals", params: dic
             if line.lower().startswith(b"http/") and b"200" not in line:
                 writer.close(); raise ConnectionError(f"SSE connect failed: {line.decode(errors='replace').strip()}")
     except ConnectionError: raise
-    except Exception: pass
+    except Exception: logger.warning('SSE response headers incomplete or timed out; attempting to read body anyway', exc_info=True)
     buf=b""
     try:
         while True:
@@ -48,4 +48,4 @@ async def connect_sse(*, host: str, port: int, path: str="/signals", params: dic
                         except Exception: logger.warning('discarding malformed signal frame', exc_info=True); continue
     finally:
         try: writer.close()
-        except Exception: pass
+        except Exception: logger.debug('error closing SSE connection', exc_info=True)

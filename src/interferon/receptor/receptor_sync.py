@@ -73,25 +73,29 @@ class SyncReceptor:
                         for ln in frame.decode(errors="replace").splitlines():
                             if ln.startswith("data:"):
                                 try: sig=Signal.from_dict(json.loads(ln[5:].strip()))
-                                except Exception: continue
+                                except Exception: logger.warning('discarding malformed signal frame', exc_info=True); continue
                                 if sig.type=="heartbeat":
                                     self.last_heartbeat=time.time()
                                     if self.silent:
                                         self.silent=False
                                         if self.prime_on_connect:
                                             try: self.fetch_state()
-                                            except Exception: pass
+                                            except Exception: logger.warning('re-prime after silence failed', exc_info=True)
                                 else: self.dispatch(sig)
                     if self.last_heartbeat and time.time()-self.last_heartbeat>self.heartbeat_interval*2: self._handle_silence()
                 c.close(); delay=1.0
             except Exception:
+                logger.warning('sync stream dropped; reconnecting', exc_info=True)
                 if self._stopped.is_set(): break
                 self._handle_silence(); self._stopped.wait(delay); delay=min(delay*2,30)
     def start(self) -> None:
         """Blocking by default; use start_background() for threaded."""
         self._stopped.clear(); self._loop()
     def start_background(self):
-        self._thread=threading.Thread(target=self._loop,daemon=True); self._thread.start(); return self._thread
+        def _guarded():
+            try: self._loop()
+            except Exception: logger.critical('sync receptor thread died', exc_info=True)
+        self._thread=threading.Thread(target=_guarded,daemon=True); self._thread.start(); return self._thread
     def stop(self): self._stopped.set()
     def state(self, container: str): return self.cache.get(container)
     def all_states(self): return self.cache.all()

@@ -30,12 +30,12 @@ class WatcherServer:
         await w.drain()
     async def _handle(self, reader, writer):
         try: await self._handle_inner(reader, writer)
-        except (BrokenPipeError, ConnectionResetError): pass
+        except (BrokenPipeError, ConnectionResetError): logger.debug('client disconnected during request')
         except asyncio.CancelledError: raise
         except Exception: logger.exception("http handler error")
         finally:
             try: writer.close()
-            except Exception: pass
+            except Exception: logger.debug('error closing client connection', exc_info=True)
     async def _handle_inner(self, reader, writer):
         line=await asyncio.wait_for(reader.readline(), timeout=10)
         if not line: return
@@ -77,7 +77,7 @@ class WatcherServer:
                 try: sig=await asyncio.wait_for(q.get(), timeout=15)
                 except (asyncio.TimeoutError, TimeoutError): continue
                 writer.write(encode_sse(sig)); await asyncio.wait_for(writer.drain(), timeout=1)
-        except (BrokenPipeError, ConnectionResetError): pass
+        except (BrokenPipeError, ConnectionResetError): logger.debug('SSE subscriber disconnected')
         finally:
             if sub in app.subscribers: app.subscribers.remove(sub)
 

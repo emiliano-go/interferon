@@ -37,7 +37,7 @@ class WatcherApp:
     # --- state helpers
     def tick(self): self.last_tick=self.clock()
     def load_store(self):
-        for row in self.store.load_all(): pass  # store is source; rows read via store
+        n=len(self.store.load_all()); logger.info('state store loaded: %s rows (%s backend)', n, self.store.backend)  # store is source of truth; rows read via store
     def _project(self, labels): return self.cfg.project_id or labels.get("com.docker.compose.project") or labels.get("interferon.project") or ""
     def _upsert(self, cid, name, project, state, origin, service=None, reason=None, last_signal=None, metadata=None):
         now=self.clock(); row=StateRow(cid,name,project,str(state.value if isinstance(state,ContainerState) else state),origin,service,reason,last_signal,now,now,metadata or {})
@@ -162,7 +162,7 @@ class WatcherApp:
         old=self._grace_tasks.pop(cid,None)
         if old: old.cancel()
         try: self._grace_tasks[cid]=asyncio.create_task(run())
-        except RuntimeError: pass
+        except RuntimeError: logger.warning('grace timer dropped: no running event loop')
     async def _maybe_replica_aggregate(self,proj,svc,prefix,labels):
         if not self.cfg.replica_aggregation or not svc or not prefix: return
         h=self.store.service_health(svc,proj)
