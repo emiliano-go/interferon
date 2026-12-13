@@ -66,7 +66,7 @@ class WatcherApp:
                 # priority eviction: drop oldest info/warning queued item (§5.6)
                 evicted=self._evict(sub.queue, sig.priority)
                 if evicted is None:
-                    if sig.priority==SignalPriority.CRITICAL and self.cfg.backpressure_policy=="block":
+                    if sig.priority==SignalPriority.CRITICAL:  # §4.2 critical never dropped: log + block briefly
                         try: await asyncio.wait_for(sub.queue.put(sig), timeout=1)
                         except asyncio.TimeoutError: logger.error("critical signal blocked on full buffer")
                     else: self.metrics.dropped[("backpressure",sig.priority.value)]+=1
@@ -79,12 +79,12 @@ class WatcherApp:
             if self._pri_order[it.priority.value] < self._pri_order[incoming.value]:
                 rest=items[:i]+items[i+1:]; q._queue.clear(); q._queue.extend(rest); return it
         return None
-    async def emit_signal(self, sig: Signal, *, replay: bool=False, is_renewal: bool=False) -> bool:
+    async def emit_signal(self, sig: Signal, *, replay: bool=False, is_renewal: bool=False, programmatic: bool=False) -> bool:
         renewal=self.ttl.track(sig) or is_renewal
         if renewal and sig.ttl is not None: self.metrics.ttl_ren[sig.type]+=1
         if replay:
             self.gate.record_emitted(sig); await self.publish(sig); return True
-        allowed,why=self.gate.check(sig, is_renewal=renewal)
+        allowed,why=self.gate.check(sig, is_renewal=renewal or programmatic, bypass_debounce=programmatic)  # §7.8: programmatic bypasses debounce+refractory, cascade still applies
         if not allowed:
             if why=="debounced": self.metrics.debounced[sig.type]+=1
             elif why=="refractory": self.metrics.refractory[sig.type]+=1
@@ -101,7 +101,7 @@ class WatcherApp:
         state="DOWN" if sig.type.endswith("_down") else "DEGRADED" if ("degraded" in sig.type or "overloaded" in sig.type or "slow" in sig.type) else "HEALTHY"
         if sig.type.endswith(("_healthy","_expired")): state="HEALTHY"
         self._upsert(sig.container,sig.container,sig.project_signature or self.cfg.project_id or "",state,origin,reason=sig.reason,last_signal=sig.type,metadata=sig.metadata)
-        return await self.emit_signal(sig)
+        return await self.emit_signal(sig, programmatic=True)
     # --- event processing
     async def process_event(self, event: dict[str,Any], *, replay: bool=False) -> None:
         self.tick(); p=parse_event(event); action=p["action"] or ""
@@ -136,7 +136,11 @@ class WatcherApp:
             if new_state=="RECOVERING": self._schedule_grace(cid,name,proj,svc,prefix,labels)
             if new_state=="HEALTHY" and prev=="RECOVERING" and prefix and sig_name is None: sig_name=f"{prefix}_healthy"
             if new_state=="DOWN" and prefix and action!="die": pass
-        if sig_name:
+        _replica_agg = self.cfg.replica_aggregation and svc and prefix and action in ("die","oom","start","restart")
+        if _replica_agg:
+            _h0=self.store.service_health(svc,proj)
+            _replica_agg = _h0["total_replicas"]>1
+        if sig_name and not _replica_agg:  # §4.7 aggregate rather than per-container for replica sets
             sig=self.registry.create_signal(signal_type=sig_name,container=name,exit_code=p["exit_code"],image=p["image"],
                 labels=labels,project_signature=proj or None,docker_event_id=p["event_id"],reason=reason)
             await self.emit_signal(sig,replay=replay)

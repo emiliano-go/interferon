@@ -20,11 +20,16 @@ async def test_debounce_matures_single_signal_and_cancels_on_clear():
     from interferon.watcher.config import WatcherConfig as WC
     c=WC(state_backend="memory",debounce_seconds=5,refractory_seconds=0,cascade_limit=100)
     app=WatcherApp(c, clock=lambda: now[0])
+    # §7.8 programmatic bypasses debounce+refractory: emitted immediately
     await app.emit_programmatic(Signal.create(type="api_overloaded",container="api1",timestamp=1000))
+    assert [s.type for s in app.recent]==["api_overloaded"]
+    app.recent.clear()
+    # lifecycle path is debounced, then matures
+    await app.emit_signal(Signal.create(type="api_slow",container="api1",timestamp=1000))
     assert len(app.recent)==0
     assert app.gate.pending_count()==1
     now[0]+=6; await app.flush_matured()
-    assert [s.type for s in app.recent]==["api_overloaded"]
+    assert [s.type for s in app.recent]==["api_slow"]
     # pending metric
     app.refresh_metrics(); assert "api_overloaded" not in app.metrics.pending
 
@@ -57,3 +62,22 @@ async def test_unprimed_receptor_reprimed_on_heartbeat():
     r.fetch_state=fake_fetch
     await r._on_signal(Signal.create(type="heartbeat",container="__interferon__",priority="info"))
     assert r.state("db1")["state"]=="DOWN"
+
+
+def test_api_oom_priority_critical():
+    from interferon.signals.registry import SignalRegistry
+    from interferon.signals.schema import SignalPriority
+    r=SignalRegistry()
+    assert r.default_priority("api_oom") is SignalPriority.CRITICAL
+    assert r.classify("oom",None,{"interferon.role":"api"})[0]=="api_oom"
+    assert r.classify("die",1,{})[0]=="container_error"
+    assert r.classify("die",78,{})[0]=="config_bad"
+
+async def test_programmatic_bypasses_refractory():
+    from interferon.watcher.config import WatcherConfig as WC2
+    now=[2000.0]
+    app2=WatcherApp(WC2(state_backend="memory",debounce_seconds=5,refractory_seconds=60,cascade_limit=100), clock=lambda: now[0])
+    s=Signal.create(type="api_overloaded",container="api9",timestamp=2000)
+    assert await app2.emit_programmatic(s) is True
+    assert await app2.emit_programmatic(Signal.create(type="api_overloaded",container="api9",timestamp=2001)) is True
+    assert len(app2.recent)==2
