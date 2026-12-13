@@ -2,4 +2,16 @@
 .pytest_cache
 __pycache__
 *.pyc
+.venv
+.cargo-home
+.cargo-target
+crates
+docs
+examples
+site
+tests
+whl-tmp
+watchdog
 .live-tmp
+*.so
+.env

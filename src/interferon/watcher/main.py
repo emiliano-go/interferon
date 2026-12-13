@@ -1,6 +1,6 @@
 """Watcher entrypoint: HTTP/SSE server + supervised subtasks (§5, §10)."""
 from __future__ import annotations
-import asyncio, json, os, signal, threading, time
+import asyncio, hmac, json, os, signal, threading, time
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 from interferon.log import get_logger, setup_logging
@@ -14,6 +14,9 @@ logger=get_logger(__name__)
 
 def _iso(ts): return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
 
+MAX_BODY_BYTES = 65536  # signals are small; anything larger is rejected before reading
+MAX_HEADERS = 100
+
 class WatcherServer:
     def __init__(self, app: WatcherApp):
         self.app=app; self.cfg=app.config; self._server=None
@@ -23,9 +26,9 @@ class WatcherServer:
         if self._server: self._server.close(); await self._server.wait_closed()
     def _authed(self, headers):
         if not self.cfg.auth_token: return True
-        return headers.get("authorization","")==f"Bearer {self.cfg.auth_token}"
+        return hmac.compare_digest(headers.get("authorization",""), f"Bearer {self.cfg.auth_token}")
     async def _send(self, w, code, body: bytes, ctype="application/json"):
-        reason={200:"OK",400:"Bad Request",401:"Unauthorized",404:"Not Found",503:"Service Unavailable"}[code]
+        reason={200:"OK",400:"Bad Request",401:"Unauthorized",404:"Not Found",413:"Payload Too Large",503:"Service Unavailable"}[code]
         w.write(f"HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()+body)
         await w.drain()
     async def _handle(self, reader, writer):
@@ -42,11 +45,18 @@ class WatcherServer:
         parts=line.decode(errors="replace").split()
         if len(parts)<2: return
         method, target = parts[0], parts[1]; headers={}
-        while True:
+        while len(headers) <= MAX_HEADERS:
             h=await asyncio.wait_for(reader.readline(), timeout=10)
             if h in (b"\r\n",b"\n",b""): break
             k,_,v=h.decode(errors="replace").partition(":"); headers[k.strip().lower()]=v.strip()
-        n=int(headers.get("content-length") or 0); body=await reader.readexactly(n) if n else b""
+        else:
+            return await self._send(writer,400,b'{"error":"too many headers"}')
+        try: n=int(headers.get("content-length") or 0)
+        except ValueError: return await self._send(writer,400,b'{"error":"invalid content-length"}')
+        if n<0 or n>MAX_BODY_BYTES:
+            logger.warning("rejecting oversized body: content-length=%s path=%s", n, target)
+            return await self._send(writer,413,b'{"error":"payload too large"}')
+        body=await reader.readexactly(n) if n else b""
         u=urlparse(target); path=u.path; qs={k:v[0] for k,v in parse_qs(u.query).items()}
         if not self._authed(headers): return await self._send(writer,401,b'{"error":"unauthorized"}')
         app=self.app
@@ -116,6 +126,8 @@ def _self_terminate_thread(app):
 
 async def main() -> None:
     cfg=WatcherConfig.from_env(); setup_logging(cfg.log_level)
+    if not cfg.auth_token:
+        logger.warning("INTERFERON_AUTH_TOKEN is unset: watcher HTTP API is unauthenticated (anyone who can reach the port can emit signals). Set a token in production.")
     transport=None
     if cfg.transport=="redis": transport=RedisTransport(cfg.redis_url, cfg.project_id)
     elif cfg.transport=="socket": transport=SocketTransport(cfg.socket_path)

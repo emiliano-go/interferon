@@ -13,6 +13,12 @@ services:
       INTERFERON_STATE_PATH: /data/interferon.db
       INTERFERON_TRANSPORT: redis
       INTERFERON_REDIS_URL: redis://redis:6379/0
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
   api:
     build: .
     labels:

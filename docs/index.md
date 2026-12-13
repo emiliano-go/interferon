@@ -35,3 +35,5 @@ Detection and coverage stay separate facts. A signal records what was observed. 
 - Suppression is a feature with a cost. Debounced, refractory and cascade-suppressed signals are counted in metrics, not silently dropped, but a suppressed signal is still a signal your subscriber did not receive.
 
 See [Failure behaviour](operations/failure-behaviour.md) for what happens when components fail.
+
+See [Production deployment](operations/production.md) for the production checklist: required auth token, request limits, container hardening, and operator responsibilities.
