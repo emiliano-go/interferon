@@ -7,9 +7,7 @@ authors = [
     { name = "Emiliano Gandini Outeda", email = "emiliano.gandini@protonmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = [
-    "aiodocker>=0.27.0",
-]
+dependencies = []  # zero-dep SSE default path (§7.12)
 
 [project.optional-dependencies]
 redis = ["redis>=6.0.0"]
@@ -18,6 +16,7 @@ all = ["redis>=6.0.0"]
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    "pytest-asyncio>=0.24",
 ]
 watcher = [
     "aiodocker>=0.27.0",
@@ -34,3 +33,5 @@ wheel-exclude = ["/src/interferon/watcher/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"

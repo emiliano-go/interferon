@@ -1,0 +1,18 @@
+services:
+  interferon:
+    image: ghcr.io/emiliano-go/interferon:0.1.0
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - interferon-state:/data
+    environment:
+      INTERFERON_STATE_BACKEND: sqlite
+      INTERFERON_STATE_PATH: /data/interferon.db
+      INTERFERON_TRANSPORT: sse
+    ports: ["8765:8765"]
+  api:
+    build: .
+    labels:
+      interferon.role: api
+    depends_on: [interferon]
+volumes: {interferon-state: {}}

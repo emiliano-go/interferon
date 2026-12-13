@@ -1,53 +1,74 @@
 Interferon
 ==========
 
-Container-native immune signaling for Docker stacks.
+Container-native immune signaling for Docker stacks. When a container dies, the rest of the fleet responds — and hears the all-clear when it recovers.
 
-Interferon is a Docker sidecar watcher plus Python SDK. The watcher observes Docker container lifecycle events, converts them into typed signals, and exposes them to application containers over transports such as HTTP SSE.
+Interferon is a Docker sidecar watcher plus a Python SDK. The watcher observes Docker lifecycle events, converts them into typed signals (`db_down` → `db_recovering` → `db_healthy`), and broadcasts them over SSE (default, zero dependencies), Redis, or a Unix socket. Application containers subscribe with the SDK or plain HTTP — it signals; it never orchestrates your containers.
 
-Read the blog post [here](https://blog.emiliano-go.com/works/interferon_project/)!
+Blog post: https://blog.emiliano-go.com/works/interferon_project/
 
-This repository is scaffolded for two publish targets:
+Quick start (Docker Compose)
+----------------------------
 
-- `interferon-sdk`: Python package for receptors and shared signal/transport code.
-- `interferon`: Docker image running the watcher.
-- `interferon-watchdog`: optional minimal sidecar for restarting a hung watcher.
+```yaml
+services:
+  interferon:
+    image: ghcr.io/emiliano-go/interferon:0.1.0
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - interferon-state:/data
+    environment:
+      INTERFERON_STATE_BACKEND: sqlite
+      INTERFERON_STATE_PATH: /data/interferon.db
+  api:
+    labels: {interferon.role: api}
+    depends_on: [interferon]
+volumes: {interferon-state: {}}
+```
+See [examples/docker-compose.yml](examples/docker-compose.yml).
+
+SDK
+---
+
+```bash
+pip install interferon-sdk          # SSE only, zero extra deps
+pip install interferon-sdk[redis]   # Redis transport
+```
+
+```python
+from interferon import Receptor
+
+receptor = Receptor(host="interferon", port=8765, transport="sse", prime_on_connect=True)
+
+@receptor.on("db_down")
+async def on_db_down(signal):
+    app_state.db_mode = "read_only"
+
+@receptor.on("db_healthy")
+async def on_db_healthy(signal):
+    app_state.db_mode = "normal"
+
+await receptor.start()
+```
+
+Programmatic emission (with TTL renewal/expiry recovery) and a sync receptor (`SyncReceptor`) are included. Non-Python containers: `GET /state` to prime, then `GET /signals?types=db_*` as an SSE stream — see the spec for the 8-step protocol.
+
+Configuration highlights: `INTERFERON_TRANSPORT` (sse|redis|socket), `INTERFERON_DEBOUNCE_SECONDS=5`, `INTERFERON_REFRACTORY_SECONDS=10`, `INTERFERON_CASCADE_LIMIT=5`, `INTERFERON_STATE_BACKEND=sqlite|memory`, `INTERFERON_STATE_APPEND` + mandatory `INTERFERON_STATE_APPEND_FLUSH`, `INTERFERON_AUTH_TOKEN`, `INTERFERON_SELF_TERMINATE`. Full table: spec §5.2.
+
+Endpoints: `/signals` (SSE), `/health` (liveness-aware, 503 when stale), `/status`, `/state`, `/metrics` (Prometheus), `POST /emit`.
+
+Durability: crash-only design, supervised subtasks, per-event isolation, Docker-stream reconnect with re-reconciliation, durable SQLite state (incl. programmatic state Docker cannot see), self-terminate or the optional `interferon-watchdog` sidecar for hang recovery.
 
 Development
 -----------
 
 ```bash
-uv sync
+uv sync --dev --group watcher
 uv run pytest
+uv run python -m interferon.watcher.main   # watcher (needs Docker socket for events)
+curl -N "http://localhost:8765/signals?types=db_*"
+docker run -d --name demo-db -e X=1 nginx && docker kill demo-db
 ```
 
-## How to test it
-### Install deps
-```bash
-uv sync --dev
-```
-
-### Terminal 1: run the watcher
-```bash
-uv run python -m interferon.watcher.main
-```
-### Terminal 2: exercise containers
-```bash
-docker run --rm alpine echo hello    # → die + stop + destroy
-docker run -d --name test nginx      # → create + start
-docker kill test                     # → kill (exit_code 137)
-docker rm test                       # → destroy
-docker run --rm alpine sh -c "exit 1"  # → die (exit_code 1)
-```
-
-### Ctrl+C in Terminal 1 to see graceful shutdown
-```txt
-Expected output:
-14:30:01 INFO __main__:Watcher started, waiting for Docker events...
-14:30:01 INFO listener:Connected to Docker daemon
-14:30:05 INFO __main__:Event: action=create container=foo image=alpine
-14:30:05 INFO __main__:Event: action=start container=foo image=alpine
-14:30:05 INFO __main__:Event: action=die container=foo image=alpine exit_code=0
-14:30:05 INFO __main__:Event: action=stop container=foo image=alpine
-14:30:05 INFO __main__:Event: action=destroy container=foo image=alpine
-```
+Publish targets share one version tag (`v0.1.0`): PyPI `interferon-sdk`, GHCR `interferon`, GHCR `interferon-watchdog`.
