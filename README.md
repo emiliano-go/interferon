@@ -1,9 +1,7 @@
 Interferon
 ==========
 
-Container-native immune signaling for Docker stacks. When a container dies, the rest of the fleet responds — and hears the all-clear when it recovers.
-
-Interferon is a Docker sidecar watcher plus a Python SDK. The watcher observes Docker lifecycle events, converts them into typed signals (`db_down` → `db_recovering` → `db_healthy`), and broadcasts them over SSE (default, zero dependencies), Redis, or a Unix socket. Application containers subscribe with the SDK or plain HTTP — it signals; it never orchestrates your containers.
+Interferon is a watcher and a Python SDK for Docker stacks. The watcher observes container lifecycle events. It converts each event into a typed signal (`db_down`, then `db_recovering`, then `db_healthy`) and broadcasts the signal over SSE (the default; zero dependencies), Redis, or a Unix socket. Application containers subscribe with the SDK or with plain HTTP. Interferon signals only; it never orchestrates containers.
 
 Blog post: https://blog.emiliano-go.com/works/interferon_project/
 
@@ -80,7 +78,7 @@ Per-container state machine: `UNKNOWN → HEALTHY → DOWN/DEGRADED → RECOVERI
 
 Every signal passes a gate pipeline before publication: schema validation → debounce (condition must persist `INTERFERON_DEBOUNCE_SECONDS`; cancelled if it clears) → refractory (same type+reason suppressed for `INTERFERON_REFRACTORY_SECONDS`) → cascade breaker (more than `INTERFERON_CASCADE_LIMIT` signals from one container per window are suppressed, with one `interferon_cascade_suppressed` notice). `critical` bypasses debounce and refractory; `*_down` signals are never cascade-suppressed. Programmatic emissions bypass debounce and refractory but remain cascade-gated.
 
-TTL signals expire at `timestamp + ttl`. Re-emitting the same type+reason renews. On expiry the watcher emits `<type>_expired` (info) — the recovery path for programmatic degradation. Receptors discard expired signals before dispatch by default (`discard_expired=False` to override).
+TTL signals expire at `timestamp + ttl`. Re-emitting the same type+reason renews. On expiry the watcher emits `<type>_expired` (info); this is the recovery path for programmatic degradation. Receptors discard expired signals before dispatch by default (`discard_expired=False` to override).
 
 Transports
 ----------
@@ -94,7 +92,7 @@ Exactly one transport is active, chosen explicitly (no auto-detection):
 SDK reference
 -------------
 
-- `Receptor(host, port, transport="sse"|"redis"|"socket", project_id, auth_token, failure_mode="freeze"|"healthy"|"degraded", prime_on_connect=True, discard_expired=True, redis_url, socket_path, heartbeat_interval=5.0)` — unknown transport or missing required transport argument raises `ValueError` immediately.
+- `Receptor(host, port, transport="sse"|"redis"|"socket", project_id, auth_token, failure_mode="freeze"|"healthy"|"degraded", prime_on_connect=True, discard_expired=True, redis_url, socket_path, heartbeat_interval=5.0)` (unknown transport or missing required transport argument raises `ValueError` immediately.)
 - Matching: `@receptor.on("db_*")`, `@receptor.on("db_degraded", reason="replica_lag")`, `@receptor.on(role="database")`, `@receptor.on("*", priority="critical")`. Handlers are awaited in registration order; a failing handler is logged and skipped.
 - Priming: with `prime_on_connect=True` the receptor fetches `/state` before streaming (and re-primes on reconnect and on heartbeat while unprimed), so a restarted service immediately knows a database is already down. Manual: `await receptor.fetch_state()`.
 - State cache: `receptor.state("myapp-db-1")` → `{"state": "DOWN", "since": ..., "last_signal": "db_down", ...}` or `None`; `receptor.all_states()`.
@@ -117,12 +115,12 @@ Non-Python protocol (8 steps)
 Endpoints
 ---------
 
-- `GET /signals` — SSE stream (503 when SSE is not the active transport).
-- `GET /health` — liveness-aware: 200 only if the event loop ticked within `INTERFERON_LIVENESS_TIMEOUT`, else 503 `{"status": "unhealthy", "reason": "event_loop_stale"}`.
-- `GET /status` — subscriber count, buffer size, last tick, last 10 signals.
-- `GET /state` — per-container snapshot keyed by name (and container ID), plus derived per-service health.
-- `GET /metrics` — Prometheus text: `interferon_signals_emitted_total{type,priority,project}`, `..._dropped_total{reason,priority}`, `..._debounced_total{type}`, `..._debounce_pending{type}`, `interferon_refractory_suppressed_total{type}`, `interferon_cascade_suppressed_total{container}`, `interferon_ttl_expirations_total{type}`, `interferon_ttl_renewals_total{type}`, `interferon_state_transitions_total{container,from_state,to_state}`, `interferon_state_rows{origin}`, `interferon_state_store_writes_total{result}`, `interferon_state_log_rows`, `interferon_state_log_flushed_total`, `interferon_subscriber_count`, `interferon_heartbeat_timestamp`, `interferon_event_loop_last_tick`, `interferon_subtask_restarts_total{subtask}`, `interferon_docker_reconnects_total`.
-- `POST /emit` — programmatic signal ingestion (same payload as the wire format).
+- `GET /signals`: SSE stream (503 when SSE is not the active transport).
+- `GET /health`: liveness-aware; 200 only if the event loop ticked within `INTERFERON_LIVENESS_TIMEOUT`, else 503 `{"status": "unhealthy", "reason": "event_loop_stale"}`.
+- `GET /status`: subscriber count, buffer size, last tick, last 10 signals.
+- `GET /state`: per-container snapshot keyed by name (and container ID), plus derived per-service health.
+- `GET /metrics`: Prometheus text; `interferon_signals_emitted_total{type,priority,project}`, `..._dropped_total{reason,priority}`, `..._debounced_total{type}`, `..._debounce_pending{type}`, `interferon_refractory_suppressed_total{type}`, `interferon_cascade_suppressed_total{container}`, `interferon_ttl_expirations_total{type}`, `interferon_ttl_renewals_total{type}`, `interferon_state_transitions_total{container,from_state,to_state}`, `interferon_state_rows{origin}`, `interferon_state_store_writes_total{result}`, `interferon_state_log_rows`, `interferon_state_log_flushed_total`, `interferon_subscriber_count`, `interferon_heartbeat_timestamp`, `interferon_event_loop_last_tick`, `interferon_subtask_restarts_total{subtask}`, `interferon_docker_reconnects_total`.
+- `POST /emit`: programmatic signal ingestion (same payload as the wire format).
 
 All endpoints require `Authorization: Bearer <token>` when `INTERFERON_AUTH_TOKEN` is set.
 
@@ -133,7 +131,7 @@ Configuration (watcher)
 |---|---|---|
 | `INTERFERON_PORT` | 8765 | HTTP/SSE server port |
 | `INTERFERON_TRANSPORT` | `sse` | `sse` \| `redis` \| `socket` (explicit, no auto-detection) |
-| `INTERFERON_REDIS_URL` | — | Required when transport is `redis` |
+| `INTERFERON_REDIS_URL` | (none) | Required when transport is `redis` |
 | `INTERFERON_SOCKET_PATH` | `/tmp/interferon.sock` | Unix socket path (socket transport) |
 | `INTERFERON_DEBOUNCE_SECONDS` | 5 | Condition must persist this long before firing (critical bypasses) |
 | `INTERFERON_REFRACTORY_SECONDS` | 10 | Same type+reason suppressed for this long (critical/TTL renewals bypass) |
@@ -143,24 +141,41 @@ Configuration (watcher)
 | `INTERFERON_HEARTBEAT_INTERVAL` | 5 | Seconds between heartbeat signals |
 | `INTERFERON_RECONCILE_WINDOW` | 300 | Seconds of Docker history replayed on startup |
 | `INTERFERON_PROJECT_ID` | auto-detect | Project signature; defaults to `com.docker.compose.project` |
-| `INTERFERON_AUTH_TOKEN` | — | Bearer token for all HTTP endpoints |
+| `INTERFERON_AUTH_TOKEN` | (none) | Bearer token for all HTTP endpoints |
 | `INTERFERON_MAX_BUFFER_SIZE` | 1000 | Per-subscriber bounded buffer |
 | `INTERFERON_BACKPRESSURE_POLICY` | `drop` | `drop` (info, then warning) or `block`; critical is never dropped |
 | `INTERFERON_FAILURE_MODE` | `freeze` | Receptor default on watcher silence |
 | `INTERFERON_STATE_BACKEND` | `sqlite` | `sqlite` (persistent) or `memory`; sqlite falls back to memory if unwritable |
 | `INTERFERON_STATE_PATH` | `/data/interferon.db` | SQLite path |
 | `INTERFERON_STATE_APPEND` | false | Enable `state_log` audit table (sqlite only) |
-| `INTERFERON_STATE_APPEND_FLUSH` | — | Retention seconds for the log; **required** when append is on (watcher refuses to start otherwise) |
+| `INTERFERON_STATE_APPEND_FLUSH` | (none) | Retention seconds for the log; **required** when append is on (watcher refuses to start otherwise) |
 | `INTERFERON_LIVENESS_TIMEOUT` | 15 | Seconds without a tick before `/health` reports unhealthy |
 | `INTERFERON_SELF_TERMINATE` | false | Exit the process when liveness fails (separate timer thread), letting `restart: unless-stopped` recover it |
 | `INTERFERON_LOG_LEVEL` | `INFO` | Log verbosity |
 
-State store: one row per container in SQLite (`state` table), updated in place — lifecycle rows are rebuilt from Docker on restart, programmatic rows (state Docker cannot see) survive only here, which is why the store exists. Append mode adds a `state_log` transition table pruned by the mandatory flush window. With the memory backend, programmatic state is lost on restart.
+State store: one row per container in SQLite (`state` table), updated in place; lifecycle rows are rebuilt from Docker on restart, programmatic rows (state Docker cannot see) survive only here, which is why the store exists. Append mode adds a `state_log` transition table pruned by the mandatory flush window. With the memory backend, programmatic state is lost on restart.
 
 Durability
 ----------
 
 Crash-only design: all durable state lives in the store, every boot runs full reconciliation (load store → inspect overwrites lifecycle rows only → event-history replay → re-emit non-healthy current signals), and subtasks (`docker_event_loop`, `heartbeat_timer`, `ttl_registry`, `debounce_scheduler`, `tick`, `append_flush`) are supervised individually with restart metrics. Each Docker event is processed in isolation. For hangs (which supervision cannot see), pick one: `INTERFERON_SELF_TERMINATE=true` with `restart: unless-stopped`, or the optional `interferon-watchdog` sidecar (polls `/health`, `docker restart`s after `WATCHDOG_FAILURES` consecutive failures, `WATCHDOG_COOLDOWN` between restarts; needs read-write Docker socket).
+
+Failure behaviour
+-----------------
+
+Nothing fails silently. The degradation ladder, from smallest to largest failure:
+
+- A failing signal handler is logged (with traceback) and skipped; other handlers still run.
+- A malformed signal frame is logged and discarded; the stream continues.
+- A bad Docker event is logged and skipped; the event loop continues.
+- A failed state-store write is logged; the signal is still published.
+- A failed transport publish is logged; in-process (SSE) subscribers still receive the signal.
+- A crashed subtask is logged, counted in `interferon_subtask_restarts_total{subtask}`, and restarted with backoff; other subtasks are unaffected.
+- A dropped Docker stream increments `interferon_docker_reconnects_total`, re-reconciles on reconnect, and resumes.
+- A wedged event loop fails `/health` (503); self-terminate or the watchdog then restarts the watcher.
+- Client disconnects and connection-close errors are logged at debug level, not swallowed.
+
+Receptors degrade the same way: a dropped stream is logged and reconnected with backoff, a failed re-prime is logged and retried on the next heartbeat, and watcher silence is logged before the configured failure mode is applied.
 
 Security notes: mount the Docker socket read-only except for the watchdog; set `INTERFERON_AUTH_TOKEN` on any network-exposed deployment; project isolation is by signature, not authentication.
 
