@@ -1,6 +1,6 @@
 """Redis transport (optional extra). Channels §6.2."""
 from __future__ import annotations
-import json
+import json, time
 from interferon.signals.schema import Signal
 def channel_for(project: str|None, sig: Signal) -> str:
     p=project or "default"; return f"interferon:{p}:{sig.priority.value}"
@@ -19,9 +19,15 @@ class RedisTransport:
         await c.publish(f"interferon:{sig.project_signature or self.project or 'default'}", payload)
     async def subscribe(self, patterns):
         c=await self._conn(); ps=c.pubsub(); await ps.psubscribe(*patterns)
+        seen: dict[str,float]={}
         try:
             async for msg in ps.listen():
-                if msg.get("type")=="pmessage": yield Signal.from_dict(json.loads(msg["data"]))
+                if msg.get("type")=="pmessage":
+                    raw=msg["data"].decode() if isinstance(msg["data"],bytes) else msg["data"]
+                    now=time.time(); seen={k:v for k,v in seen.items() if now-v<2.0}
+                    if raw in seen: continue  # same signal published on priority + project channels
+                    seen[raw]=now
+                    yield Signal.from_dict(json.loads(raw))
         finally: await ps.aclose()
     async def close(self):
         if self._client: await self._client.aclose()
