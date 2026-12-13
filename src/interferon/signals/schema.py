@@ -1,18 +1,17 @@
 """Signal schema and JSON validation helpers."""
-
 from __future__ import annotations
-
+import re, time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-import time
 from typing import Any
 
+_reason_re = re.compile(r"^[a-z0-9_]+$")
+_type_re = re.compile(r"^[a-z0-9_.*]+$")
 
 class SignalPriority(str, Enum):
-    CRITICAL = "critical"
-    WARNING = "warning"
-    INFO = "info"
-
+    CRITICAL = "critical"; WARNING = "warning"; INFO = "info"
+    @property
+    def rank(self) -> int: return {"info":0,"warning":1,"critical":2}[self.value]
 
 @dataclass(slots=True)
 class Signal:
@@ -28,32 +27,32 @@ class Signal:
     image: str | None = None
     docker_event_id: str | None = None
     project_signature: str | None = None
-    container_labels: dict[str, str] = field(default_factory=dict)
+    container_labels: dict[str,str] = field(default_factory=dict)
 
     @classmethod
-    def create(cls, **kwargs: Any) -> "Signal":
+    def create(cls, **kwargs: Any) -> Signal:
         kwargs.setdefault("timestamp", time.time())
-        if isinstance(kwargs.get("priority"), str):
-            kwargs["priority"] = SignalPriority(kwargs["priority"])
+        if isinstance(kwargs.get("priority"), str): kwargs["priority"] = SignalPriority(kwargs["priority"].lower())
         ttl = kwargs.get("ttl")
         if ttl is not None and kwargs.get("expires_at") is None:
-            kwargs["expires_at"] = kwargs["timestamp"] + float(ttl)
-        signal = cls(**kwargs)
-        signal.validate()
-        return signal
+            kwargs["expires_at"] = float(kwargs["timestamp"]) + float(ttl)
+        s = cls(**kwargs); s.validate(); return s
+
+    @classmethod
+    def from_dict(cls, data: dict[str,Any]) -> Signal:
+        d = dict(data)
+        if isinstance(d.get("priority"), str): d["priority"] = SignalPriority(d["priority"].lower())
+        return cls.create(**d)
 
     def validate(self) -> None:
-        if not self.type:
-            raise ValueError("signal type is required")
-        if not self.container:
-            raise ValueError("signal container is required")
-        if self.ttl is not None and self.ttl <= 0:
-            raise ValueError("signal ttl must be positive")
+        if not self.type or not _type_re.match(self.type): raise ValueError(f"invalid signal type: {self.type!r}")
+        if not self.container: raise ValueError("signal container is required")
+        if self.reason is not None and not _reason_re.match(self.reason): raise ValueError(f"invalid reason: {self.reason!r}")
+        if self.ttl is not None and self.ttl <= 0: raise ValueError("signal ttl must be positive")
+        if not isinstance(self.metadata, dict): raise ValueError("metadata must be a dict")
+        if not isinstance(self.container_labels, dict): raise ValueError("container_labels must be a dict")
 
-    def is_expired(self, now: float | None = None) -> bool:
-        return self.expires_at is not None and self.expires_at < (now or time.time())
-
-    def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data["priority"] = self.priority.value
-        return data
+    def is_expired(self, now: float|None=None) -> bool:
+        return self.expires_at is not None and self.expires_at < (now if now is not None else time.time())
+    def to_dict(self) -> dict[str,Any]:
+        d = asdict(self); d["priority"] = self.priority.value; return d
