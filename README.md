@@ -13,7 +13,7 @@ Quick start (Docker Compose)
 ```yaml
 services:
   interferon:
-    image: ghcr.io/emiliano-go/interferon:0.1.0
+    image: ghcr.io/emiliano-go/interferon:1.0.0
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -71,4 +71,4 @@ curl -N "http://localhost:8765/signals?types=db_*"
 docker run -d --name demo-db -e X=1 nginx && docker kill demo-db
 ```
 
-Publish targets share one version tag (`v0.1.0`): PyPI `interferon-sdk`, GHCR `interferon`, GHCR `interferon-watchdog`.
+Publish targets share one version tag (`v1.0.0`): PyPI `interferon-sdk`, GHCR `interferon`, GHCR `interferon-watchdog`.

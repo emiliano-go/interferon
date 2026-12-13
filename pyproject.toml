@@ -1,6 +1,6 @@
 [project]
 name = "interferon-sdk"
-version = "0.1.0"
+version = "1.0.0"
 description = "Container-native immune signaling for Docker stacks."
 readme = "README.md"
 authors = [
