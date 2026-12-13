@@ -1,0 +1,32 @@
+name: Publish Docker (git)
+
+# Rolling image built from current HEAD of master. The `latest` tag on
+# ghcr.io/<owner>/<repo>-git always points at the newest commit on master;
+# the `sha-<short>` tag is the immutable build of that exact commit.
+# Tagged releases keep publishing the versioned image via publish-docker.yml.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --dev
+      - run: uv run pytest
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}-git:latest
+            ghcr.io/${{ github.repository }}-git:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
