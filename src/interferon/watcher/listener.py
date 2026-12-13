@@ -1,6 +1,6 @@
 """Docker socket event stream with async + exponential backoff."""
 
-import asyncio
+import asyncio, time
 from collections.abc import Callable, Awaitable
 from typing import Any
 import aiodocker
@@ -38,6 +38,7 @@ class DockerListener:
 
         self._stopped = False
         attempt = 0
+        boot_since = int(time.time()) - 10  # first subscribe replays events from before boot (covers containers created while reconciling)
 
         while not self._stopped:
             try:
@@ -49,7 +50,7 @@ class DockerListener:
                         try: await self.on_reconnect()
                         except Exception: logger.exception("re-reconcile failed")
 
-                sub = self._client.events.subscribe(filters = {"type" : ["container"]})
+                sub = self._client.events.subscribe(since=boot_since, filters = {"type" : ["container"]}) if attempt == 0 else self._client.events.subscribe(filters = {"type" : ["container"]})
                 while True:
                     event = await sub.get()
                     if event is None:
@@ -96,7 +97,7 @@ class DockerAdapter:
     async def recent_events(self, since: float, until: float):
         import aiodocker
         async with aiodocker.Docker() as d:
-            sub=d.events.subscribe(since=int(since), until=int(until), filters={"type": ["container"]})
+            sub=d.events.subscribe(since=int(since), until=int(until)+1, filters={"type": ["container"]})  # +1 makes boundary second inclusive
             out=[]
             while True:
                 try: ev=await asyncio.wait_for(sub.get(), timeout=10)
