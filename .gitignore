@@ -12,3 +12,11 @@ build/
 *.db
 *.sqlite
 *.sqlite3
+
+# Rust build artifacts
+.cargo-home/
+.cargo-target/
+whl-tmp/
+site/
+*.so
+!crates/**
